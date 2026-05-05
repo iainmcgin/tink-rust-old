@@ -264,6 +264,7 @@ pub struct Reader {
     ciphertext: Vec<u8>,
 
     ciphertext_pos: usize,
+    finalized: bool,
 }
 
 /// `ReaderParams` contains the options for instantiating a [`Reader`] via `Reader::new()`.
@@ -328,6 +329,7 @@ impl Reader {
             //  - 0 (for first segment), or
             //  - 1 (for all subsequent segments).
             ciphertext_pos: 0,
+            finalized: false,
         })
     }
 }
@@ -385,6 +387,9 @@ impl io::Read for Reader {
             self.plaintext_pos += n;
             return Ok(n);
         }
+        if self.finalized {
+            return Ok(0);
+        }
         // No available plaintext.
         self.plaintext_pos = 0;
 
@@ -398,8 +403,10 @@ impl io::Read for Reader {
             .r
             .read_full(&mut self.ciphertext[self.ciphertext_pos..ct_lim])?;
         if n == 0 {
-            // No ciphertext available, so therefore no plaintext available for now.
-            return Ok(0);
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "ciphertext stream ended without a final segment",
+            ));
         }
 
         let last_segment;
@@ -432,7 +439,9 @@ impl io::Read for Reader {
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("{e:?}")))?;
 
         // Copy 1 byte remainder to the beginning of `self.ciphertext`.
-        if !last_segment {
+        if last_segment {
+            self.finalized = true;
+        } else {
             let remainder_offset = segment;
             self.ciphertext[0] = self.ciphertext[remainder_offset];
             self.ciphertext_pos = 1;
